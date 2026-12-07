@@ -11,10 +11,10 @@ android {
         applicationId 'com.egtv.one'
         minSdk 19
         targetSdk 34
-        versionCode 10
-        versionName '1.9'
+        versionCode 11
+        versionName '1.10'
         resValue 'string', 'astras_version_name', versionName
-        ndk { abiFilters 'armeabi-v7a' }
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
     }
 
     compileOptions {
@@ -24,6 +24,6 @@ android {
 }
 
 dependencies {
-    implementation 'org.conscrypt:conscrypt-android:2.5.2'
-    implementation 'org.videolan.android:libvlc-all:3.6.0'
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
+    implementation 'org.videolan.android:libvlc-all:3.6.3'
 }

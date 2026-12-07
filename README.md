@@ -1,8 +1,8 @@
 # Astra · IPTV player for older Android TVs
 
-[Download Astra 1.9 APK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.9/Astra-1.9.apk) · [Releases](https://github.com/Bayoumi68/astra-iptv/releases) · [العربية](#العربية)
+[Download Astra 1.10 APK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk) · [Releases](https://github.com/Bayoumi68/astra-iptv/releases) · [العربية](#العربية)
 
-Astra is a remote-first IPTV player for older Android TVs and TV boxes. It supports **Android 4.4 KitKat (API 19)** and up on devices that can run **32-bit ARM (`armeabi-v7a`)** apps. Connect using your own Xtream-compatible provider account.
+Astra is a remote-first IPTV player for older Android TVs and TV boxes. The **Astra 1.10** APK supports **Android 4.4 KitKat (API 19)** and newer, with **32-bit ARM (`armeabi-v7a`)** and **64-bit ARM (`arm64-v8a`)** in one file. Connect using your own Xtream-compatible provider account.
 
 ![Astra 1.9 home screen showing Live TV, Movies, Series and the Continue Watching row](docs/screenshots/home.png)
 
@@ -19,7 +19,7 @@ Astra is a remote-first IPTV player for older Android TVs and TV boxes. It suppo
 
 ## Install and connect
 
-1. Download [Astra-1.9.apk](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.9/Astra-1.9.apk).
+1. Download [Astra-1.10.apk](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk).
 2. Copy the APK to a USB drive, then open it in the TV's file manager. Allow the installation if Android prompts you.
 3. Open **Astra**. In **Account**, enter your server URL, username and password, or choose **Choose account .txt from USB**. You can also open or share the text file with Astra from your TV's file manager.
 4. Press **Connect** after the three fields are filled.
@@ -52,9 +52,9 @@ The playback and TLS dependencies are documented in [Third-party notices](THIRD_
 
 ## العربية
 
-**Astra** مشغّل IPTV للتلفزيونات وأجهزة TV Box القديمة. نسخة **1.9** بتدعم **Android 4.4 KitKat** وأحدث على الأجهزة التي تدعم تطبيقات **ARM ‏32-bit**، وبتشتغل بالريموت.
+**Astra** مشغّل IPTV للتلفزيونات وأجهزة TV Box القديمة وبيشتغل بالريموت. نسخة **1.10** بتدعم **Android 4.4 KitKat** وأحدث، وفيها **ARM ‏32-bit** و**ARM ‏64-bit** في ملف APK واحد.
 
-1. [نزّل الـAPK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.9/Astra-1.9.apk)، وانقله على فلاشة وافتحه من مدير الملفات على التلفزيون.
+1. [نزّل الـAPK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk)، وانقله على فلاشة وافتحه من مدير الملفات على التلفزيون.
 2. افتح **Astra**. من **Account** اكتب بيانات حسابك عند مزوّد الخدمة، أو اختار ملف **TXT** من الفلاشة. اكتب `server` و`username` و`password` كل واحد في سطر بالشكل الموضّح فوق، من غير فواصل.
 3. اضغط **Connect**. هتلاقي القنوات والأفلام والمسلسلات، والبحث والمفضّلة وصف **Continue Watching** عشان تكمّل من مكان ما وقفت.
 
