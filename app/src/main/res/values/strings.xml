@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Astra</string>
+    <string name="app_credit">Created by Bayoumi</string>
+    <string name="app_version">Version %1$s</string>
+    <string name="account_txt_file_manager">Open or share the .txt file with %1$s from the USB file manager.</string>
+    <string name="account_txt_missing">The picker didn\'t send a file. Open or share the .txt file with %1$s.</string>
+    <string name="account_txt_no_access">The picker didn\'t grant read access. Open or share the TXT with %1$s.</string>
+</resources>
