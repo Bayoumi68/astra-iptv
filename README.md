@@ -7,7 +7,7 @@ Astra is a remote-first IPTV player for older Android TVs and TV boxes, with tou
 ## Features
 
 - **Live TV** brings categories, the programme guide, and the channel preview together. Press **OK** to preview and **OK** again to continue the same playback session in full screen.
-- **Movies and series** support browsing by season and episode, saving an entire series to **Favorites**, and resuming the latest in-progress episode from the series page.
+- **Movies and series.** Browse movies by category and shows by season and episode. Save an entire series to **Favorites** and resume the latest in-progress episode from the series page.
 - **Continue Watching** shows saved progress on the home screen and in title details. Seekable movies and episodes resume from their saved position.
 - **Search** covers Live TV, Movies and Series. Open **Find** to filter within a section. Phones can use their system keyboard, and the TV keyboard includes **Backspace**.
 - **Remote and touch controls** support D-pad navigation and mobile portrait and landscape layouts. Tap the video to show or hide the controls.
@@ -15,11 +15,11 @@ Astra is a remote-first IPTV player for older Android TVs and TV boxes, with tou
 
 ## TV interface examples
 
-These Astra 1.9 screenshots show the TV layout with demo titles.
+These screenshots show the Astra 1.18 home screen and season browser with demo titles.
 
-![Astra TV home screen showing Live TV, Movies, Series and Continue Watching](docs/screenshots/home.png)
+![Astra 1.18 TV home screen with Live TV, Movies, Series and Continue Watching](docs/screenshots/home.png)
 
-[View the series details screenshot](docs/screenshots/series-progress.png).
+[View season folders and saved episode progress in Astra 1.18](docs/screenshots/series-progress.png).
 
 ## Install and connect
 
