@@ -38,7 +38,12 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private static final String ITEM = "item";
     private static final String QUEUE = "queue";
     private static final String ACCOUNT_KEY = "account_key";
-    private static final LruCache<String, QueueHandoff> HANDOFFS = new LruCache<>(4);
+    private static final LruCache<String, QueueHandoff> HANDOFFS = new LruCache<String, QueueHandoff>(4) {
+        @Override protected void entryRemoved(boolean evicted, String key, QueueHandoff oldValue,
+                                              QueueHandoff newValue) {
+            oldValue.discardPreview();
+        }
+    };
     private static final long SAVE_INTERVAL = 15000L;
     private static final int TIMELINE_SCALE = 10_000;
     private static final long SCRUB_STEP_MS = 10_000L;
@@ -65,6 +70,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private int lookupVersion;
     private boolean seriesChecked;
     private Playback playback;
+    private FrameLayout videoHost;
     private LinearLayout controls, navigation;
     private TextView status, title, pauseButton, clock, retry, rewind, forward, restart, fitButton;
     private TextView previousButton, queueButton, nextButton, queueHeading;
@@ -82,22 +88,42 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private long lastSave;
 
     static void open(Activity origin, MediaItem item, List<MediaItem> queue, int requestCode) {
+        open(origin, SourceAccount.load(origin), item, queue, requestCode, null);
+    }
+
+    static String open(Activity origin, SourceAccount account, MediaItem item, List<MediaItem> queue,
+                       int requestCode, Playback preview) {
         Intent intent = new Intent(origin, WatchActivity.class);
         intent.putExtra(ITEM, item.toJson().toString());
-        SourceAccount account = SourceAccount.load(origin);
         String accountKey = account == null ? "" : account.key();
         intent.putExtra(ACCOUNT_KEY, accountKey);
-        if (!accountKey.isEmpty() && queue != null && queue.size() > 1) {
-            String token = UUID.randomUUID().toString();
-            HANDOFFS.put(token, new QueueHandoff(accountKey, new ArrayList<>(queue)));
+        String token = null;
+        if (!accountKey.isEmpty() && (preview != null || (queue != null && queue.size() > 1))) {
+            token = UUID.randomUUID().toString();
+            List<MediaItem> titles = queue == null ? Collections.singletonList(item) : new ArrayList<>(queue);
+            HANDOFFS.put(token, new QueueHandoff(accountKey, titles, item.key(), preview));
             intent.putExtra(QUEUE, token);
+        } else if (preview != null) {
+            preview.release();
         }
-        if (requestCode < 0) origin.startActivity(intent);
-        else origin.startActivityForResult(intent, requestCode);
+        try {
+            if (requestCode < 0) origin.startActivity(intent);
+            else origin.startActivityForResult(intent, requestCode);
+        } catch (RuntimeException failure) {
+            if (token != null) HANDOFFS.remove(token);
+            throw failure;
+        }
+        return token;
+    }
+
+    static void discardPreview(String token) {
+        QueueHandoff handoff = token == null ? null : HANDOFFS.get(token);
+        if (handoff != null) handoff.discardPreview();
     }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Views.keepTvLandscape(this);
         account = SourceAccount.load(this);
         item = saved == null ? null : read(saved.getString(ITEM));
         if (item == null) item = read(getIntent().getStringExtra(ITEM));
@@ -105,6 +131,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
         String launchedFor = getIntent().getStringExtra(ACCOUNT_KEY);
         if (account == null || item == null || item.kind == MediaItem.Kind.SERIES
                 || (launchedFor != null && !launchedFor.equals(account.key()))) {
+            discardPreview(queueToken);
             finish();
             return;
         }
@@ -121,9 +148,15 @@ public class WatchActivity extends Activity implements Playback.Listener {
         FrameLayout stage = new FrameLayout(this);
         stage.setBackgroundColor(0xff000000);
         stage.setFocusableInTouchMode(true);
-        FrameLayout video = new FrameLayout(this);
-        stage.addView(video, new FrameLayout.LayoutParams(-1, -1));
-        playback = new Playback(video, false, this);
+        videoHost = new FrameLayout(this);
+        stage.addView(videoHost, new FrameLayout.LayoutParams(-1, -1));
+        playback = new Playback(videoHost, false, this);
+        // Keep the tap target above either player surface and behind the playback controls.
+        View videoTap = new View(this);
+        videoTap.setContentDescription("Show or hide playback controls");
+        videoTap.setOnClickListener(v -> toggleControlsFromVideo());
+        videoTap.setFocusable(false);
+        stage.addView(videoTap, new FrameLayout.LayoutParams(-1, -1));
 
         status = Views.text(this, "Opening video…", 17, Views.WHITE);
         status.setGravity(Gravity.CENTER);
@@ -131,11 +164,15 @@ public class WatchActivity extends Activity implements Playback.Listener {
         status.setBackground(Views.rounded(this, 0xe6192438, 10, 0));
         stage.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
+        boolean portrait = Views.portrait(this);
+        boolean handheld = Views.handheld(this);
         controls = Views.column(this);
+        controls.setClickable(true);
         controls.setBackground(Views.gradient(this, 0xe618253b, 0xf6090e1c, 14));
-        Views.pad(controls, 18, 11);
+        Views.pad(controls, portrait ? 10 : 18, 11);
         FrameLayout.LayoutParams panel = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        panel.setMargins(dp(20), 0, dp(20), dp(18));
+        int edge = portrait ? 10 : 20;
+        panel.setMargins(dp(edge), 0, dp(edge), dp(portrait ? 10 : 18));
         stage.addView(controls, panel);
         title = Views.title(this, item.title, 21);
         title.setMaxLines(2);
@@ -145,16 +182,19 @@ public class WatchActivity extends Activity implements Playback.Listener {
         Views.add(controls, clock, 7);
         timeline = buildTimeline();
         Views.add(controls, timeline, 4);
+        if (handheld) timeline.getLayoutParams().height = dp(48);
         LinearLayout actions = Views.row(this);
+        LinearLayout secondary = portrait ? Views.row(this) : actions;
         rewind = addButton(actions, "−10s", () -> seekBy(-10000));
         pauseButton = addButton(actions, "Pause / Play", this::toggle);
         forward = addButton(actions, "+30s", () -> seekBy(30000));
-        restart = addButton(actions, "Restart", this::restart);
-        fitButton = addButton(actions, "Fit", this::toggleFit);
-        retry = addButton(actions, "Retry", this::start);
+        restart = addButton(secondary, "Restart", this::restart);
+        fitButton = addButton(secondary, "Fit", this::toggleFit);
+        retry = addButton(secondary, "Retry", this::start);
         retry.setVisibility(View.GONE);
-        addButton(actions, "Back", this::finish);
+        addButton(secondary, "Back", this::finish);
         Views.add(controls, actions, 8);
+        if (portrait) Views.add(controls, secondary, 5);
         navigation = Views.row(this);
         previousButton = addButton(navigation, "Previous", () -> switchTo(queueIndex - 1));
         queueButton = addButton(navigation, "Titles", this::openQueue);
@@ -162,7 +202,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
         Views.add(controls, navigation, 5);
         timeline.setNextFocusDownId(pauseButton.getId());
         pauseButton.setNextFocusUpId(timeline.getId());
-        pauseButton.setNextFocusDownId(queueButton.getId());
+        if (!portrait) pauseButton.setNextFocusDownId(queueButton.getId());
         previousButton.setNextFocusUpId(pauseButton.getId());
         queueButton.setNextFocusUpId(pauseButton.getId());
         nextButton.setNextFocusUpId(pauseButton.getId());
@@ -184,13 +224,13 @@ public class WatchActivity extends Activity implements Playback.Listener {
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
-        return account == null ? null : new QueueHandoff(account.key(), queue);
+        return account == null ? null : new QueueHandoff(account.key(), queue, "", null);
     }
 
     @Override protected void onStart() {
         super.onStart();
         if (playback == null) return;
-        if (!finishedVideo) start();
+        if (!finishedVideo) start(continuePreview());
         lookupSeriesQueue();
         ui.post(tick);
     }
@@ -198,6 +238,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     @Override protected void onPause() {
         cancelScrub();
         checkpoint();
+        if (isFinishing() && playback != null && item.kind == MediaItem.Kind.LIVE) playback.release();
         super.onPause();
     }
 
@@ -220,7 +261,24 @@ public class WatchActivity extends Activity implements Playback.Listener {
         super.onDestroy();
     }
 
+    private boolean continuePreview() {
+        QueueHandoff handoff = queueToken == null ? null : HANDOFFS.get(queueToken);
+        if (handoff == null) return false;
+        Playback candidate = handoff.takePreview(account.key(), item.key());
+        if (candidate == null) return false;
+        if (candidate.movePreviewTo(videoHost, this)) {
+            playback = candidate;
+            return true;
+        }
+        candidate.release();
+        return false;
+    }
+
     private void start() {
+        start(false);
+    }
+
+    private void start(boolean continuedPreview) {
         cancelScrub();
         finishedVideo = false;
         started = false;
@@ -231,7 +289,11 @@ public class WatchActivity extends Activity implements Playback.Listener {
         retry.setVisibility(View.GONE);
         pauseButton.setText("Pause / Play");
         playback.setFill(fill);
-        playback.start(account, item, store.position(item));
+        if (continuedPreview) {
+            if (playback.hasStarted()) onPlaying();
+        } else {
+            playback.start(account, item, store.position(item));
+        }
         refresh();
     }
 
@@ -502,6 +564,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private void buildQueue(FrameLayout stage) {
         queueOverlay = new FrameLayout(this);
         queueOverlay.setBackgroundColor(0xbb090e1c);
+        queueOverlay.setClickable(true);
         queueOverlay.setVisibility(View.GONE);
         stage.addView(queueOverlay, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout panel = Views.column(this);
@@ -649,6 +712,16 @@ public class WatchActivity extends Activity implements Playback.Listener {
         scheduleHide();
     }
 
+    private void toggleControlsFromVideo() {
+        if (controls.getVisibility() == View.VISIBLE) {
+            cancelScrub();
+            ui.removeCallbacks(hideControls);
+            controls.setVisibility(View.GONE);
+        } else {
+            showControls();
+        }
+    }
+
     private void scheduleHide() {
         ui.removeCallbacks(hideControls);
         ui.postDelayed(hideControls, 5500L);
@@ -697,10 +770,30 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private static final class QueueHandoff {
         final String accountKey;
         final List<MediaItem> items;
+        final String channelKey;
+        private Playback preview;
 
-        QueueHandoff(String accountKey, List<MediaItem> items) {
+        QueueHandoff(String accountKey, List<MediaItem> items, String channelKey, Playback preview) {
             this.accountKey = accountKey;
             this.items = items;
+            this.channelKey = channelKey;
+            this.preview = preview;
+        }
+
+        Playback takePreview(String currentAccount, String currentChannel) {
+            if (!accountKey.equals(currentAccount) || !channelKey.equals(currentChannel)) {
+                discardPreview();
+                return null;
+            }
+            Playback taken = preview;
+            preview = null;
+            return taken;
+        }
+
+        void discardPreview() {
+            Playback abandoned = preview;
+            preview = null;
+            if (abandoned != null) abandoned.release();
         }
     }
 

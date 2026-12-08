@@ -18,6 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -85,12 +86,18 @@ public class LibraryActivity extends Activity {
     private XtreamCatalog.Show show;
     private Artwork artwork;
     private Playback preview;
+    private boolean openingWatch;
+    private String previewHandoff;
     private LinearLayout content;
     private TextView tab, find, header, status, sortButton, detailType, detailTitle, detailMeta, detailText;
     private TextView action, favorite, fullScreen, previewState;
     private TextView detailResume, resumeEpisode;
     private ProgressBar detailProgress;
     private ListView sidebar, titles;
+    private FrameLayout portraitPanels;
+    private LinearLayout portraitGroups, portraitDetails;
+    private View focusBeforePanel;
+    private ScrollView detailScroll;
     private GroupAdapter groupAdapter;
     private TitleAdapter titleAdapter;
     private ImageView detailImage;
@@ -119,6 +126,7 @@ public class LibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Views.keepTvLandscape(this);
         account = SourceAccount.load(this);
         section = Section.read(getIntent().getStringExtra("section"));
         series = MediaItem.fromJsonString(getIntent().getStringExtra("series"));
@@ -141,6 +149,10 @@ public class LibraryActivity extends Activity {
         }
         build();
         loadGroups();
+        if (state != null && state.containsKey("keyboardDraft")) {
+            String draft = state.getString("keyboardDraft", "");
+            ui.post(() -> showKeyboard(draft));
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -150,6 +162,9 @@ public class LibraryActivity extends Activity {
         out.putString("beforeFilterKey", beforeFilterKey);
         out.putInt("beforeFilterTop", beforeFilterTop);
         out.putBoolean("titleFocus", titles != null && (titles.hasFocus() || !returnKey.isEmpty()));
+        if (keyboard != null && keyboard.getVisibility() == View.VISIBLE) {
+            out.putString("keyboardDraft", keyboard.text());
+        }
         super.onSaveInstanceState(out);
     }
 
@@ -161,6 +176,12 @@ public class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        discardPreviewHandoff();
+        if (openingWatch) {
+            openingWatch = false;
+            videoSurface.setVisibility(View.GONE);
+            closePortraitPanel();
+        }
         if (store == null) return;
         watchHistory = store.recent();
         refreshFavoriteKeys();
@@ -213,6 +234,7 @@ public class LibraryActivity extends Activity {
 
     @Override protected void onStop() {
         stopped = true;
+        discardPreviewHandoff();
         if (artwork != null) artwork.clearQueue();
         ui.removeCallbacks(visibleImages);
         imagesScheduled = false;
@@ -222,6 +244,7 @@ public class LibraryActivity extends Activity {
 
     @Override protected void onDestroy() {
         closed = true;
+        discardPreviewHandoff();
         if (groupJob != null) groupJob.cancel(true);
         cancelPage();
         cancelSearch();
@@ -239,26 +262,34 @@ public class LibraryActivity extends Activity {
     private void build() {
         FrameLayout stage = new FrameLayout(this);
         stage.setBackground(Views.gradient(this, 0xff14223e, Views.BACKGROUND, 0));
+        boolean portrait = Views.portrait(this);
+        boolean compact = Views.handheld(this) && getResources().getConfiguration().screenWidthDp < 920;
+        int inset = compact ? 8 : 16;
         content = Views.column(this);
-        Views.pad(content, 16, 12);
+        Views.pad(content, inset, compact ? 8 : 12);
         stage.addView(content, new FrameLayout.LayoutParams(-1, -1));
-        buildTabs();
+        buildTabs(portrait);
 
-        LinearLayout body = Views.row(this);
         LinearLayout.LayoutParams bodySize = new LinearLayout.LayoutParams(-1, 0, 1);
         bodySize.topMargin = dp(11);
-        content.addView(body, bodySize);
         int screen = getResources().getDisplayMetrics().widthPixels;
-        int leftWidth = Math.max(dp(132), Math.min(dp(232), screen * 23 / 100));
-        int rightWidth = Math.max(dp(170), Math.min(dp(360), screen * 32 / 100));
+        int leftWidth = Math.max(dp(compact ? 96 : 132), Math.min(dp(compact ? 170 : 232), screen * 23 / 100));
+        int rightWidth = Math.max(dp(compact ? 128 : 170), Math.min(dp(compact ? 240 : 360), screen * 32 / 100));
         LinearLayout left = pane();
         LinearLayout center = pane();
         LinearLayout right = pane();
-        addPane(body, left, leftWidth, false);
-        addPane(body, center, 0, true);
-        addPane(body, right, rightWidth, false);
+        if (portrait) {
+            content.addView(center, bodySize);
+            buildPortraitPanels(stage, left, right, inset);
+        } else {
+            LinearLayout body = Views.row(this);
+            content.addView(body, bodySize);
+            addPane(body, left, leftWidth, 0);
+            addPane(body, center, 0, 1);
+            addPane(body, right, rightWidth, 0);
+            left.addView(Views.title(this, groupHeading(), 17));
+        }
 
-        left.addView(Views.title(this, section == Section.SEASONS ? "Seasons" : groupHeading(), 17));
         sidebar = Views.list(this, false);
         groupAdapter = new GroupAdapter();
         sidebar.setAdapter(groupAdapter);
@@ -269,24 +300,36 @@ public class LibraryActivity extends Activity {
 
         LinearLayout heading = Views.row(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        header = Views.title(this, section.label, 19);
-        header.setMaxLines(2);
+        if (portrait) {
+            header = Views.button(this, "▾  " + groupHeading(), false);
+            header.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            header.setSingleLine(true);
+            header.setOnClickListener(v -> showPortraitGroups());
+        } else {
+            header = Views.title(this, section.label, 19);
+            header.setMaxLines(2);
+        }
         header.setEllipsize(TextUtils.TruncateAt.END);
         heading.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
-        if (section != Section.SEARCH) {
-            find = Views.button(this, "Find", false);
-            find.setId(View.generateViewId());
-            find.setContentDescription("Find in this section");
+        if (section != Section.SEARCH || portrait) {
+            boolean global = section == Section.SEARCH;
+            find = Views.button(this, global ? "Search" : "Find", false);
+            find.setContentDescription(global ? "Search everything" : "Find in this section");
             find.setOnClickListener(v -> showKeyboard());
-            heading.addView(find, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams findSize = new LinearLayout.LayoutParams(-2, -2);
+            if (portrait) findSize.leftMargin = dp(6);
+            heading.addView(find, findSize);
         }
         sortButton = Views.button(this, "Sort", false);
         sortButton.setOnClickListener(v -> cycleSort());
         sortButton.setVisibility(section == Section.CONTINUE || section == Section.SEASONS ? View.GONE : View.VISIBLE);
-        heading.addView(sortButton, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams sortSize = new LinearLayout.LayoutParams(-2, -2);
+        if (portrait) sortSize.leftMargin = dp(6);
+        heading.addView(sortButton, sortSize);
         center.addView(heading);
         status = Views.text(this, "", 13, Views.MUTED);
         status.setMaxLines(2);
+        if (portrait) status.setVisibility(View.GONE);
         Views.add(center, status, 6);
 
         titles = Views.list(this, true);
@@ -317,10 +360,16 @@ public class LibraryActivity extends Activity {
 
             @Override public void onScroll(AbsListView list, int first, int visible, int total) { scheduleImages(); }
         });
-        buildDetail(right, rightWidth);
-        sidebar.setNextFocusRightId(titles.getId());
-        titles.setNextFocusLeftId(sidebar.getId());
-        titles.setNextFocusRightId(action.getId());
+        buildDetail(right, portrait ? screen - dp(inset * 2) : rightWidth);
+        if (!portrait) {
+            sidebar.setNextFocusRightId(titles.getId());
+            titles.setNextFocusLeftId(sidebar.getId());
+            titles.setNextFocusRightId(action.getId());
+            action.setNextFocusLeftId(titles.getId());
+            resumeEpisode.setNextFocusLeftId(titles.getId());
+            favorite.setNextFocusLeftId(titles.getId());
+            fullScreen.setNextFocusLeftId(titles.getId());
+        }
         if (find != null) {
             find.setNextFocusDownId(titles.getId());
             titles.setNextFocusUpId(find.getId());
@@ -331,33 +380,44 @@ public class LibraryActivity extends Activity {
             else find.setNextFocusUpId(tab.getId());
             tab.setNextFocusDownId(sidebar.getId());
         }
-        action.setNextFocusLeftId(titles.getId());
-        resumeEpisode.setNextFocusLeftId(titles.getId());
-        favorite.setNextFocusLeftId(titles.getId());
-        fullScreen.setNextFocusLeftId(titles.getId());
         keyboard = new SearchKeys(this, this::search, this::hideKeyboard, this::editInline);
         stage.addView(keyboard, new FrameLayout.LayoutParams(-1, -1));
         setContentView(stage);
     }
 
     private String groupHeading() {
+        if (section == Section.SEASONS) return "Seasons";
         return section.kind != null ? "Categories" : "Filter";
     }
 
-    private void buildTabs() {
+    private void updateGroupHeading(String title) {
+        if (portraitGroups == null) {
+            header.setText(section == Section.SEASONS ? title : section.label + " / " + title);
+        } else {
+            header.setText("▾  " + title);
+            header.setContentDescription(groupHeading() + ", " + title);
+        }
+    }
+
+    private void buildTabs(boolean portrait) {
         LinearLayout tabs = Views.row(this);
         TextView back = Views.button(this, "‹", false);
         back.setContentDescription("Back");
         back.setOnClickListener(v -> onBackPressed());
-        tabs.addView(back, new LinearLayout.LayoutParams(dp(40), -2));
-        if (section == Section.SEASONS) {
-            TextView title = Views.title(this, series.title, 22);
+        tabs.addView(back, new LinearLayout.LayoutParams(dp(Views.handheld(this) ? 48 : 40), -2));
+        if (section == Section.SEASONS || portrait) {
+            TextView title = Views.title(this, section == Section.SEASONS ? series.title : section.label, portrait ? 20 : 22);
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
             title.setGravity(Gravity.CENTER_VERTICAL);
-            title.setPadding(dp(12), 0, 0, 0);
+            title.setPadding(dp(12), 0, portrait ? dp(8) : 0, 0);
             tabs.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
-            tab = back;
+            if (!portrait) tab = back;
+            if (portrait && section != Section.SEASONS) {
+                TextView sections = Views.button(this, "Sections", false);
+                sections.setOnClickListener(this::showSections);
+                tabs.addView(sections, new LinearLayout.LayoutParams(-2, -2));
+            }
         } else {
             for (Section entry : TABS) {
                 String label = entry == Section.CONTINUE ? "Continue" : entry.label;
@@ -373,6 +433,74 @@ public class LibraryActivity extends Activity {
         content.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
     }
 
+    private void showSections(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        for (Section entry : TABS) {
+            menu.getMenu().add(entry.label).setOnMenuItemClickListener(item -> {
+                switchSection(entry);
+                return true;
+            });
+        }
+        menu.show();
+    }
+
+    private void buildPortraitPanels(FrameLayout stage, LinearLayout left, LinearLayout right, int inset) {
+        portraitPanels = new FrameLayout(this);
+        portraitPanels.setBackgroundColor(0xcc080e19);
+        portraitPanels.setVisibility(View.GONE);
+        portraitPanels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        portraitPanels.setOnClickListener(v -> closePortraitPanel());
+        stage.addView(portraitPanels, new FrameLayout.LayoutParams(-1, -1));
+        portraitGroups = left;
+        portraitDetails = right;
+        int height = getResources().getDisplayMetrics().heightPixels;
+        addPortraitPanel(left, groupHeading(), Math.min(dp(448), height * 3 / 5), inset);
+        addPortraitPanel(right, "Details", Math.min(dp(640), height * 3 / 4), inset);
+    }
+
+    private void addPortraitPanel(LinearLayout panel, String label, int height, int inset) {
+        panel.setClickable(true);
+        panel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout bar = Views.row(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(Views.title(this, label, 17), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView close = Views.button(this, "Close", false);
+        close.setOnClickListener(v -> closePortraitPanel());
+        bar.addView(close, new LinearLayout.LayoutParams(-2, -2));
+        panel.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(-1, height, Gravity.BOTTOM);
+        size.setMargins(dp(inset), 0, dp(inset), dp(inset));
+        portraitPanels.addView(panel, size);
+        panel.setVisibility(View.GONE);
+    }
+
+    private void showPortraitGroups() {
+        showPortraitPanel(portraitGroups);
+        focusGroup();
+    }
+
+    private void showPortraitPanel(LinearLayout panel) {
+        if (portraitPanels.getVisibility() != View.VISIBLE) focusBeforePanel = getCurrentFocus();
+        content.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        portraitGroups.setVisibility(panel == portraitGroups ? View.VISIBLE : View.GONE);
+        portraitDetails.setVisibility(panel == portraitDetails ? View.VISIBLE : View.GONE);
+        portraitPanels.setVisibility(View.VISIBLE);
+    }
+
+    private void closePortraitPanel() {
+        if (portraitPanels == null || portraitPanels.getVisibility() != View.VISIBLE) return;
+        portraitPanels.setVisibility(View.GONE);
+        if (!previewKey.isEmpty()) {
+            clearPreview();
+            updateDetail();
+        }
+        content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        content.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (focusBeforePanel != null) focusBeforePanel.requestFocus();
+        focusBeforePanel = null;
+    }
+
     private LinearLayout pane() {
         LinearLayout pane = Views.column(this);
         pane.setBackground(Views.rounded(this, Views.PANEL, 12, Views.EDGE));
@@ -380,23 +508,26 @@ public class LibraryActivity extends Activity {
         return pane;
     }
 
-    private void addPane(LinearLayout body, LinearLayout pane, int width, boolean stretch) {
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(width, -1, stretch ? 1 : 0);
+    private void addPane(LinearLayout body, LinearLayout pane, int dimension, float weight) {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dimension, -1, weight);
         if (body.getChildCount() > 0) size.leftMargin = dp(9);
         body.addView(pane, size);
     }
 
     private void buildDetail(LinearLayout pane, int width) {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.setFocusable(false);
-        scroll.setVerticalScrollBarEnabled(false);
-        pane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        detailScroll = new ScrollView(this);
+        detailScroll.setFillViewport(false);
+        detailScroll.setFocusable(false);
+        detailScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout.LayoutParams scrollSize = new LinearLayout.LayoutParams(-1, 0, 1);
+        if (portraitDetails != null) scrollSize.topMargin = dp(8);
+        pane.addView(detailScroll, scrollSize);
         LinearLayout detail = Views.column(this);
-        scroll.addView(detail, new ScrollView.LayoutParams(-1, -2));
+        detailScroll.addView(detail, new ScrollView.LayoutParams(-1, -2));
         FrameLayout hero = new FrameLayout(this);
         hero.setBackground(Views.gradient(this, 0xff253e64, 0xff161e34, 8));
         int imageHeight = Math.max(dp(95), (width - dp(20)) * 9 / 16);
+        if (portraitDetails != null) imageHeight = Math.min(imageHeight, dp(224));
         detail.addView(hero, new LinearLayout.LayoutParams(-1, imageHeight));
         detailImage = new ImageView(this);
         detailImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -410,12 +541,6 @@ public class LibraryActivity extends Activity {
         previewState.setVisibility(View.GONE);
         Views.pad(previewState, 6, 6);
         hero.addView(previewState, new FrameLayout.LayoutParams(-1, -1));
-        preview = new Playback(videoSurface, true, new Playback.Listener() {
-            @Override public void onPlaying() { previewState.setVisibility(View.GONE); }
-            @Override public void onFinished() { previewUnavailable(); }
-            @Override public void onUnavailable() { previewUnavailable(); }
-        });
-
         detailType = Views.text(this, "", 13, Views.GOLD);
         Views.add(detail, detailType, 9);
         detailTitle = Views.title(this, "Select a title", 21);
@@ -456,7 +581,7 @@ public class LibraryActivity extends Activity {
         if (groupJob != null) groupJob.cancel(true);
         int token = ++groupVersion;
         if (section.kind != null || section == Section.SEASONS) {
-            if (groups.isEmpty()) status.setText(section == Section.SEASONS ? "Loading seasons…" : "Loading categories…");
+            if (groups.isEmpty()) setStatusText(section == Section.SEASONS ? "Loading seasons…" : "Loading categories…");
             groupJob = io.submit(() -> {
                 if (section.kind != null) {
                     List<Group> saved = disk.groups(section.kind);
@@ -485,7 +610,8 @@ public class LibraryActivity extends Activity {
                     ui.post(() -> {
                         if (!closed && token == groupVersion && serverGroups == null) {
                             setGroups(Collections.singletonList(new Group(RETRY, "Retry")));
-                            status.setText("Couldn't load the library. Press OK to retry.");
+                            setStatusText(portraitGroups == null ? "Couldn't load the library. Press OK to retry."
+                                    : "Couldn't load the library. Select Retry in " + groupHeading() + ".");
                         }
                     });
                 }
@@ -540,7 +666,7 @@ public class LibraryActivity extends Activity {
         groups.addAll(incoming);
         groupAdapter.notifyDataSetChanged();
         if (groups.isEmpty()) {
-            status.setText(section == Section.SEASONS ? "No episodes are available for this series." : "No groups available.");
+            setStatusText(section == Section.SEASONS ? "No episodes are available for this series." : "No groups available.");
             return;
         }
         int current = groupIndex(groupId);
@@ -568,9 +694,11 @@ public class LibraryActivity extends Activity {
     private void commit(int position) {
         if (position < 0 || position >= groups.size()) return;
         Group group = groups.get(position);
+        closePortraitPanel();
         if (RETRY.equals(group.id)) {
             loadGroups();
         } else if (group.id.equals(groupId) && !items.isEmpty() && !failed) {
+            if (portraitGroups != null) return;
             if (!inlineQuery.isEmpty()) moveToTitle(currentKey(), true, LibraryStore.NO_TOP);
             else {
                 String key = store.cursor(location, groupId);
@@ -593,7 +721,7 @@ public class LibraryActivity extends Activity {
         groupId = group.id;
         store.rememberGroup(location, groupId);
         groupAdapter.notifyDataSetChanged();
-        header.setText(section == Section.SEASONS ? group.title : section.label + " / " + group.title);
+        updateGroupHeading(group.title);
         String cursor = store.cursor(location, groupId);
         if (cursor.isEmpty() && groupId.equals(ALL) && section == Section.SEARCH) cursor = oldKey;
         int top = store.cursorTop(location, groupId, cursor);
@@ -725,26 +853,33 @@ public class LibraryActivity extends Activity {
         if (!inlineQuery.isEmpty()) {
             String more = indexJob != null ? "  ·  Reading section titles…"
                     : indexFailed ? "  ·  Saved group only" : "";
-            status.setText(items.size() + " matches  ·  " + inlineQuery + more);
+            setStatusText(items.size() + " matches  ·  " + inlineQuery + more);
         } else if (section == Section.SEARCH) {
-            if (query.isEmpty()) status.setText("Search titles across Live TV, Movies and Series.");
-            else if (remaining > 0) status.setText("Searching…  " + items.size() + " found");
-            else if (errors == SEARCH_KINDS.length) status.setText("Search unavailable. Open Search to retry.");
-            else status.setText(items.size() + (resultsWereLimited() ? "+" : "") + " found  ·  " + query
+            if (query.isEmpty()) setStatusText("Search titles across Live TV, Movies and Series.");
+            else if (remaining > 0) setStatusText("Searching…  " + items.size() + " found");
+            else if (errors == SEARCH_KINDS.length) setStatusText("Search unavailable. Open Search to retry.");
+            else setStatusText(items.size() + (resultsWereLimited() ? "+" : "") + " found  ·  " + query
                     + (errors > 0 ? "  ·  Some sections unavailable" : ""));
         } else if (loadingTitles) {
-            status.setText(items.isEmpty() ? "Loading titles…" : items.size() + " titles  ·  Refreshing…");
+            setStatusText(items.isEmpty() ? "Loading titles…" : items.size() + " titles  ·  Refreshing…");
         } else if (failed) {
-            status.setText(items.isEmpty() ? "Couldn't load this group. Press OK to retry."
-                    : items.size() + " saved titles  ·  Refresh unavailable");
+            if (!items.isEmpty()) setStatusText(items.size() + " saved titles  ·  Refresh unavailable");
+            else setStatusText(portraitGroups == null ? "Couldn't load this group. Press OK to retry."
+                    : "Couldn't load this group. Select it again to retry.");
         } else if (items.isEmpty()) {
-            status.setText(section == Section.FAVORITES || FAVORITES_GROUP.equals(groupId)
-                    ? "Hold OK on a title to add it here."
-                    : section == Section.CONTINUE || CONTINUE_GROUP.equals(groupId)
+            if (section == Section.FAVORITES || FAVORITES_GROUP.equals(groupId)) {
+                setStatusText(portraitGroups == null ? "Hold OK on a title to add it here."
+                        : "Touch and hold a title to add it here.");
+            } else setStatusText(section == Section.CONTINUE || CONTINUE_GROUP.equals(groupId)
                     ? "Movies and episodes you've started appear here." : "No titles in this group.");
         } else {
-            status.setText(items.size() + " titles");
+            setStatusText(portraitGroups == null ? items.size() + " titles" : "");
         }
+    }
+
+    private void setStatusText(String message) {
+        status.setText(message);
+        if (portraitGroups != null) status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private int titleIndex(String key) {
@@ -806,6 +941,7 @@ public class LibraryActivity extends Activity {
     private void switchSection(Section next) {
         if (section == next) {
             if (next == Section.SEARCH) showKeyboard();
+            else if (portraitGroups != null) showPortraitGroups();
             else sidebar.requestFocus();
             return;
         }
@@ -816,7 +952,12 @@ public class LibraryActivity extends Activity {
     }
 
     private void showKeyboard() {
+        showKeyboard(section == Section.SEARCH ? query : inlineQuery);
+    }
+
+    private void showKeyboard(String text) {
         if (closed) return;
+        closePortraitPanel();
         clearPreview();
         boolean inline = section != Section.SEARCH;
         if (inline && inlineQuery.isEmpty()) {
@@ -825,11 +966,11 @@ public class LibraryActivity extends Activity {
             indexFailed = false;
         }
         content.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        keyboard.open(inline ? inlineQuery : query, inline);
+        keyboard.open(text, inline);
     }
 
     private void hideKeyboard() {
-        keyboard.setVisibility(View.GONE);
+        keyboard.dismiss();
         content.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (!items.isEmpty()) {
             String selectedKey = currentKey();
@@ -917,7 +1058,8 @@ public class LibraryActivity extends Activity {
         groupId = ALL;
         sidebar.setSelection(0);
         groupAdapter.notifyDataSetChanged();
-        header.setText("Search everything");
+        if (portraitGroups == null) header.setText("Search everything");
+        else updateGroupHeading("All");
         display(Collections.emptyList(), "", false);
         hideKeyboard();
         int token = searchVersion;
@@ -974,6 +1116,7 @@ public class LibraryActivity extends Activity {
             Toast.makeText(this, added ? "Added to favorites" : "Removed from favorites", Toast.LENGTH_SHORT).show();
         }
         if (section == Section.FAVORITES || FAVORITES_GROUP.equals(groupId)) {
+            if (changed && !added) closePortraitPanel();
             display(localItems(), item.key(), titles.hasFocus(), titleTop(item.key()));
         } else titleAdapter.notifyDataSetChanged();
         updateDetail();
@@ -1017,7 +1160,7 @@ public class LibraryActivity extends Activity {
         if (item.kind == MediaItem.Kind.LIVE) {
             detailMeta.setVisibility(View.GONE);
             if (!item.key().equals(detailText.getTag())) {
-                detailText.setText("OK to preview. Press OK again for full screen.");
+                detailText.setText(portraitDetails == null ? "OK to preview. Press OK again for full screen." : "");
                 detailText.setTag(null);
             }
         } else {
@@ -1062,7 +1205,7 @@ public class LibraryActivity extends Activity {
         resumeEpisode.setVisibility(resumeSeries ? View.VISIBLE : View.GONE);
         resumeEpisode.setNextFocusDownId(action.getId());
         action.setNextFocusUpId(resumeSeries ? resumeEpisode.getId() : View.NO_ID);
-        titles.setNextFocusRightId(item == null ? View.NO_ID : detailAction().getId());
+        if (portraitDetails == null) titles.setNextFocusRightId(item == null ? View.NO_ID : detailAction().getId());
         return position;
     }
 
@@ -1128,14 +1271,30 @@ public class LibraryActivity extends Activity {
     }
 
     private void openSelected(int position) {
-        if (position < 0 || position >= items.size()) return;
+        if (openingWatch || position < 0 || position >= items.size()) return;
         MediaItem item = items.get(position);
-        choose(item);
+        if (portraitDetails != null && item.kind == MediaItem.Kind.LIVE) showPortraitDetails(item);
+        else choose(item);
         activate(item);
     }
 
+    private void showPortraitDetails(MediaItem item) {
+        choose(item);
+        showPortraitPanel(portraitDetails);
+        detailScroll.scrollTo(0, 0);
+        detailAction().requestFocus();
+    }
+
     private void activate(MediaItem item) {
+        if (openingWatch) return;
         if (item.kind == MediaItem.Kind.LIVE && !previewKey.equals(item.key())) {
+            if (preview == null) {
+                preview = new Playback(videoSurface, true, new Playback.Listener() {
+                    @Override public void onPlaying() { previewState.setVisibility(View.GONE); }
+                    @Override public void onFinished() { previewUnavailable(); }
+                    @Override public void onUnavailable() { previewUnavailable(); }
+                });
+            }
             previewKey = item.key();
             videoSurface.setVisibility(View.VISIBLE);
             previewState.setText("Tuning preview…");
@@ -1146,6 +1305,7 @@ public class LibraryActivity extends Activity {
             returnKey = item.key();
             returnTop = titleTop(returnKey);
             saveCursor();
+            closePortraitPanel();
             startActivity(new Intent(this, LibraryActivity.class)
                     .putExtra("section", Section.SEASONS.name())
                     .putExtra("series", item.toJson().toString()));
@@ -1159,10 +1319,22 @@ public class LibraryActivity extends Activity {
     }
 
     private void play(MediaItem item, String titleKey, int request) {
+        if (openingWatch) return;
+        openingWatch = true;
         returnKey = titleKey;
         returnTop = titleTop(returnKey);
         saveCursor();
-        clearPreview();
+        Playback pendingPreview = null;
+        if (previewKey.equals(item.key()) && preview != null && preview.hasLivePreview()) {
+            pendingPreview = preview;
+            pendingPreview.relinquishPreviewListener();
+            preview = null;
+            previewKey = "";
+            previewState.setVisibility(View.GONE);
+        } else {
+            clearPreview();
+            closePortraitPanel();
+        }
         List<MediaItem> queue = new ArrayList<>();
         if (section == Section.SEASONS && show != null && item.kind == MediaItem.Kind.EPISODE) {
             for (XtreamCatalog.Season season : show.seasons) queue.addAll(season.episodes);
@@ -1173,20 +1345,28 @@ public class LibraryActivity extends Activity {
                 if (candidate.kind == item.kind) queue.add(candidate);
             }
         }
-        WatchActivity.open(this, item, queue, request);
+        String token = WatchActivity.open(this, account, item, queue, request, pendingPreview);
+        if (pendingPreview != null) previewHandoff = token;
     }
 
     private void clearPreview() {
-        if (preview != null && !previewKey.isEmpty()) {
+        if (!previewKey.isEmpty()) {
             previewKey = "";
-            preview.release();
+            if (preview != null) preview.release();
             videoSurface.setVisibility(View.GONE);
             previewState.setVisibility(View.GONE);
         }
     }
 
+    private void discardPreviewHandoff() {
+        if (previewHandoff == null) return;
+        WatchActivity.discardPreview(previewHandoff);
+        previewHandoff = null;
+    }
+
     private void previewUnavailable() {
-        previewState.setText("Preview unavailable. OK opens full screen.");
+        previewState.setText(portraitDetails == null
+                ? "Preview unavailable. OK opens full screen." : "Preview unavailable");
         previewState.setVisibility(View.VISIBLE);
     }
 
@@ -1243,11 +1423,13 @@ public class LibraryActivity extends Activity {
         if (titles.hasFocus()) {
             if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
                 saveCursor();
-                focusGroup();
+                if (portraitGroups != null) showPortraitGroups();
+                else focusGroup();
                 return true;
             }
             if (key == KeyEvent.KEYCODE_DPAD_RIGHT && selected != null) {
-                detailAction().requestFocus();
+                if (portraitDetails != null) showPortraitDetails(selected);
+                else detailAction().requestFocus();
                 return true;
             }
             if (key == KeyEvent.KEYCODE_MENU && selected != null) {
@@ -1271,6 +1453,8 @@ public class LibraryActivity extends Activity {
     @Override public void onBackPressed() {
         if (keyboard != null && keyboard.getVisibility() == View.VISIBLE) {
             hideKeyboard();
+        } else if (portraitPanels != null && portraitPanels.getVisibility() == View.VISIBLE) {
+            closePortraitPanel();
         } else if (!previewKey.isEmpty()) {
             clearPreview();
             updateDetail();
@@ -1278,7 +1462,7 @@ public class LibraryActivity extends Activity {
         } else if (!inlineQuery.isEmpty()) {
             dropInline();
             render(groupItems, beforeFilterKey, true, beforeFilterTop);
-        } else if (titles != null && titles.hasFocus()) {
+        } else if (portraitGroups == null && titles != null && titles.hasFocus()) {
             saveCursor();
             focusGroup();
         } else {
@@ -1324,18 +1508,19 @@ public class LibraryActivity extends Activity {
             text.setTextColor(active ? Views.GOLD : Views.MUTED);
             text.setBackground(Views.rounded(LibraryActivity.this, active ? Views.TILE : 0, 8, 0));
             Views.pad(text, 8, 10);
-            text.setMinimumHeight(dp(39));
+            text.setMinimumHeight(dp(Views.handheld(LibraryActivity.this) ? 48 : 39));
             return text;
         }
     }
 
     private static final class TitleHolder {
         final ImageView image;
-        final TextView title, metadata;
-        TitleHolder(ImageView image, TextView title, TextView metadata) {
+        final TextView title, metadata, details;
+        TitleHolder(ImageView image, TextView title, TextView metadata, TextView details) {
             this.image = image;
             this.title = title;
             this.metadata = metadata;
+            this.details = details;
         }
     }
 
@@ -1359,6 +1544,11 @@ public class LibraryActivity extends Activity {
             if (at > 0) meta += "  ·  " + Views.time(at);
             if (favorites.contains(item.favoriteKey())) meta += "  ·  ★";
             holder.metadata.setText(meta);
+            if (holder.details != null) {
+                holder.details.setVisibility(item.kind == MediaItem.Kind.LIVE ? View.GONE : View.VISIBLE);
+                holder.details.setContentDescription("Details for " + item.title);
+                holder.details.setTag(item);
+            }
             return convert;
         }
 
@@ -1377,7 +1567,18 @@ public class LibraryActivity extends Activity {
             TextView metadata = Views.text(LibraryActivity.this, "", 12, Views.MUTED);
             Views.add(text, metadata, 5);
             row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            row.setTag(new TitleHolder(image, name, metadata));
+            TextView details = null;
+            if (portraitDetails != null) {
+                details = Views.button(LibraryActivity.this, "⋯", false);
+                details.setTextSize(22);
+                details.setOnClickListener(v -> showPortraitDetails((MediaItem) v.getTag()));
+                details.setFocusable(false);
+                details.setMinimumHeight(dp(48));
+                LinearLayout.LayoutParams detailsSize = new LinearLayout.LayoutParams(dp(48), dp(48));
+                detailsSize.leftMargin = dp(6);
+                row.addView(details, detailsSize);
+            }
+            row.setTag(new TitleHolder(image, name, metadata, details));
             return row;
         }
     }

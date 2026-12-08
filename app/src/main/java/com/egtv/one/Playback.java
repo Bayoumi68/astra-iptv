@@ -23,11 +23,11 @@ final class Playback {
     private static final long ANDROID_START_TIMEOUT = 10000L;
     private static final long VLC_START_TIMEOUT = 17000L;
     private static final long BUFFER_TIMEOUT = 18000L;
-    private final FrameLayout host;
-    private final boolean preview;
-    private final Listener listener;
+    private FrameLayout host;
+    private boolean preview;
+    private Listener listener;
     private final Handler ui = new Handler();
-    private final Runnable checkStartup = this::failed;
+    private final Runnable checkStartup = this::startupTimedOut;
     private final Runnable checkBuffering = this::failed;
     private AndroidPlayback system;
     private LibVLC engine;
@@ -40,6 +40,7 @@ final class Playback {
     private boolean playing;
     private boolean fill;
     private boolean waitingForBuffer;
+    private boolean decodeVideoInSoftware;
     private long lastPosition;
     private long vlcResume;
 
@@ -49,11 +50,46 @@ final class Playback {
         this.listener = listener;
     }
 
+    boolean hasLivePreview() {
+        return preview && live && running && (player != null || (system != null && system.hasPlayer()));
+    }
+
+    boolean hasStarted() {
+        return playing;
+    }
+
+    void relinquishPreviewListener() {
+        listener = null;
+    }
+
+    boolean movePreviewTo(FrameLayout newHost, Listener newListener) {
+        if (!hasLivePreview()) return false;
+        try {
+            if (player != null) {
+                player.detachViews();
+                host.removeView(video);
+                video = null;
+            }
+            host.setKeepScreenOn(false);
+            host = newHost;
+            preview = false;
+            listener = newListener;
+            if (system != null) system.moveTo(host);
+            else attachVlcViews(player);
+            host.setKeepScreenOn(true);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            Log.w("EGTVOne", "Could not move the preview video surface.");
+            return false;
+        }
+    }
+
     void start(SourceAccount source, MediaItem item, long resume) {
         live = item.kind == MediaItem.Kind.LIVE;
         String primary = source.stream(item, false);
         urls = live ? new String[]{primary, source.stream(item, true)} : new String[]{primary};
         nextAttempt = 0;
+        decodeVideoInSoftware = false;
         lastPosition = live ? 0L : Math.max(0L, resume);
         running = true;
         attemptNext();
@@ -63,7 +99,7 @@ final class Playback {
         clearAttempt();
         if (nextAttempt >= urls.length * 2) {
             release();
-            listener.onUnavailable();
+            if (listener != null) listener.onUnavailable();
             return;
         }
         int attempt = nextAttempt++;
@@ -97,6 +133,12 @@ final class Playback {
                     });
                 }
 
+                @Override public void onVideoUnavailable(AndroidPlayback active) {
+                    ui.post(() -> {
+                        if (running && active == system) fallbackToSoftwareVideo();
+                    });
+                }
+
                 @Override public void onBuffering(AndroidPlayback active, boolean buffering) {
                     ui.post(() -> {
                         if (running && active == system) updateBuffering(buffering);
@@ -117,16 +159,12 @@ final class Playback {
             if (engine == null) {
                 ArrayList<String> settings = new ArrayList<>(Arrays.asList(
                         "--aout=opensles", "--network-caching=1800", "--no-video-title-show"));
-                engine = new LibVLC(host.getContext(), settings);
+                engine = new LibVLC(host.getContext().getApplicationContext(), settings);
             }
-            video = new VLCVideoLayout(host.getContext());
-            host.addView(video, 0, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             MediaPlayer active = new MediaPlayer(engine);
             player = active;
             vlcResume = lastPosition;
-            active.attachViews(video, null, !preview, false);
-            applyScale(active);
+            attachVlcViews(active);
             active.setEventListener(event -> {
                 int type = event.type;
                 if (type == MediaPlayer.Event.Playing || type == MediaPlayer.Event.EndReached
@@ -136,7 +174,7 @@ final class Playback {
             });
             Media media = new Media(engine, Uri.parse(url));
             try {
-                media.setHWDecoderEnabled(true, false);
+                media.setHWDecoderEnabled(!decodeVideoInSoftware, false);
                 active.setMedia(media);
             } finally {
                 media.release();
@@ -147,6 +185,14 @@ final class Playback {
         } catch (RuntimeException | LinkageError problem) {
             failed();
         }
+    }
+
+    private void attachVlcViews(MediaPlayer active) {
+        video = new VLCVideoLayout(host.getContext());
+        host.addView(video, 0, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        active.attachViews(video, null, !preview, false);
+        applyScale(active);
     }
 
     private void onEvent(MediaPlayer active, int type) {
@@ -167,7 +213,7 @@ final class Playback {
         if (playing) return;
         playing = true;
         ui.removeCallbacks(checkStartup);
-        listener.onPlaying();
+        if (listener != null) listener.onPlaying();
     }
 
     private void finished() {
@@ -178,7 +224,7 @@ final class Playback {
         running = false;
         ui.removeCallbacks(checkStartup);
         updateBuffering(false);
-        listener.onFinished();
+        if (listener != null) listener.onFinished();
     }
 
     private void updateBuffering(boolean buffering) {
@@ -199,6 +245,17 @@ final class Playback {
         }
     }
 
+    private void startupTimedOut() {
+        if (system != null && system.awaitingVideoFrame()) fallbackToSoftwareVideo();
+        else failed();
+    }
+
+    private void fallbackToSoftwareVideo() {
+        decodeVideoInSoftware = true;
+        nextAttempt = urls.length;
+        failed();
+    }
+
     private void failed() {
         if (!running) return;
         if (!live && playing) safely(this::position);
@@ -207,7 +264,7 @@ final class Playback {
 
     long position() {
         long current = system != null ? system.position() : player == null ? 0 : Math.max(0L, player.getTime());
-        if (!live && current > 0L) lastPosition = current;
+        if (!live && playing && current > 0L) lastPosition = current;
         return current;
     }
 

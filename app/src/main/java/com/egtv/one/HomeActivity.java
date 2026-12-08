@@ -56,6 +56,7 @@ public class HomeActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Views.keepTvLandscape(this);
         artwork = new Artwork();
         account = SourceAccount.load(this);
         FormDraft draft = (FormDraft) getLastNonConfigurationInstance();
@@ -149,7 +150,7 @@ public class HomeActivity extends Activity {
         LinearLayout content = screen();
         TextView settings = addHomeBanner(content);
 
-        LinearLayout features = Views.row(this);
+        LinearLayout features = Views.portrait(this) ? Views.column(this) : Views.row(this);
         View liveTile = addFeature(features, Section.LIVE, "Channels and programme guide", 0xff213153, 0xff9fe8ff, 0);
         View movies = addFeature(features, Section.MOVIES, "Films and saved progress", 0xff302b54, 0xffcdc2ff, 1);
         View series = addFeature(features, Section.SERIES, "Seasons and episodes", 0xff1b3650, 0xffa7e7ea, 2);
@@ -185,8 +186,9 @@ public class HomeActivity extends Activity {
         FrameLayout.LayoutParams identity = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         identity.leftMargin = dp(compactWidth() ? 14 : 30);
-        identity.rightMargin = dp(90);
-        banner.addView(brand(true), identity);
+        int brandEndMargin = Views.portrait(this) ? 14 : 90;
+        identity.rightMargin = dp(brandEndMargin);
+        banner.addView(brand(true, 90 - brandEndMargin), identity);
 
         TextView settings = Views.button(this, "Account", false);
         settings.setBackground(Views.focus(this, 0xff1b2743, Views.GOLD, 10));
@@ -204,39 +206,49 @@ public class HomeActivity extends Activity {
         return settings;
     }
 
-    private LinearLayout brand(boolean large) {
+    private LinearLayout brand(boolean large, int accountInset) {
         boolean compact = compactWidth();
+        boolean portrait = Views.portrait(this);
+        boolean narrowBanner = large && portrait && getResources().getConfiguration().screenWidthDp < 360;
         LinearLayout identity = Views.row(this);
         identity.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.astra_mark);
         mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int markSize = large ? (compact ? 78 : 116) : 62;
+        int markSize = narrowBanner ? 58 : large ? (compact ? 78 : 116) : 62;
         identity.addView(mark, new LinearLayout.LayoutParams(dp(markSize), dp(markSize)));
 
         LinearLayout details = Views.column(this);
         LinearLayout.LayoutParams detailsSize = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        detailsSize.leftMargin = dp(large ? 15 : 10);
+        detailsSize.leftMargin = dp(large && !narrowBanner ? 15 : 10);
         identity.addView(details, detailsSize);
 
-        TextView name = Views.title(this, getString(R.string.app_name), large ? (compact ? 46 : 62) : 36);
+        int nameSize = narrowBanner ? 40 : large ? (compact ? 46 : 62) : 36;
+        TextView name = Views.title(this, getString(R.string.app_name), nameSize);
         name.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        name.setPadding(0, 0, dp(accountInset), 0);
         details.addView(name);
         LinearLayout metadata = Views.row(this);
         metadata.setGravity(Gravity.CENTER_VERTICAL);
+        metadata.setPadding(0, 0, dp(accountInset), 0);
         String version = getString(R.string.app_version, getString(R.string.astras_version_name));
-        TextView release = Views.text(this, version, large ? 15 : 13, HOME_ACCENT);
+        TextView release = Views.text(this, version, large && !narrowBanner ? 15 : 13, HOME_ACCENT);
         release.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         Views.pad(release, 9, 5);
         release.setBackground(Views.rounded(this, 0xff172443, 7, HOME_EDGE));
         metadata.addView(release);
-        TextView credit = Views.text(this, getString(R.string.app_credit), large ? 15 : 13, Views.MUTED);
-        LinearLayout.LayoutParams creditSize = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        creditSize.leftMargin = dp(12);
-        metadata.addView(credit, creditSize);
         Views.add(details, metadata, 11);
+        TextView credit = Views.text(this, getString(R.string.app_credit), large ? (portrait ? 14 : 15) : 13, Views.MUTED);
+        if (portrait) {
+            credit.setSingleLine(true);
+            Views.add(details, credit, 6);
+        } else {
+            LinearLayout.LayoutParams creditSize = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            creditSize.leftMargin = dp(12);
+            metadata.addView(credit, creditSize);
+        }
         return identity;
     }
 
@@ -245,6 +257,7 @@ public class HomeActivity extends Activity {
     }
 
     private int homeInset() {
+        if (Views.portrait(this)) return 16;
         return compactWidth() ? 24 : 40;
     }
 
@@ -254,7 +267,8 @@ public class HomeActivity extends Activity {
     }
 
     private View addFeature(LinearLayout features, Section section, String description, int color, int accent, int icon) {
-        LinearLayout card = Views.column(this);
+        boolean stacked = features.getOrientation() == LinearLayout.VERTICAL;
+        LinearLayout card = stacked ? Views.row(this) : Views.column(this);
         card.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable normal = Views.gradient(this, color, 0xff13203a, 14);
         normal.setStroke(dp(1), HOME_EDGE);
@@ -272,20 +286,33 @@ public class HomeActivity extends Activity {
         Glyph glyph = new Glyph(icon, accent);
         glyph.setBackground(Views.rounded(this, 0xff182744, 10, 0));
         card.addView(glyph, new LinearLayout.LayoutParams(dp(43), dp(43)));
+        LinearLayout copy = card;
+        if (stacked) {
+            copy = Views.column(this);
+            LinearLayout.LayoutParams copySize = new LinearLayout.LayoutParams(0, -2, 1);
+            copySize.leftMargin = dp(12);
+            card.addView(copy, copySize);
+        }
         TextView title = Views.title(this, section.label, compactWidth() ? 20 : 26);
-        Views.add(card, title, 10);
+        Views.add(copy, title, stacked ? 0 : 10);
         TextView subtitle = Views.text(this, description, 13, Views.MUTED);
         subtitle.setMaxLines(2);
-        Views.add(card, subtitle, 5);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(compactWidth() ? 128 : 146), 1);
-        lp.rightMargin = icon == 2 ? 0 : dp(12);
+        Views.add(copy, subtitle, 5);
+        LinearLayout.LayoutParams lp;
+        if (stacked) {
+            lp = new LinearLayout.LayoutParams(-1, -2);
+            if (icon > 0) lp.topMargin = dp(8);
+        } else {
+            lp = new LinearLayout.LayoutParams(0, dp(compactWidth() ? 128 : 146), 1);
+            lp.rightMargin = icon == 2 ? 0 : dp(12);
+        }
         features.addView(card, lp);
         return card;
     }
 
     private TextView addShortcut(LinearLayout parent, Section section, String text) {
         TextView shortcut = Views.button(this, text, section == Section.SEARCH);
-        shortcut.setMinHeight(dp(46));
+        shortcut.setMinHeight(dp(Views.handheld(this) ? 48 : 46));
         shortcut.setBackground(Views.focus(this, 0xff1a2742, Views.GOLD, 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         if (section != Section.CONTINUE) lp.rightMargin = dp(12);
@@ -416,7 +443,7 @@ public class HomeActivity extends Activity {
         importing = false;
         selectedDocument = null;
         LinearLayout content = screen();
-        content.addView(brand(false));
+        content.addView(brand(false, 0));
         TextView subtitle = Views.text(this, "Connect to your Xtream server", 17, Views.MUTED);
         Views.add(content, subtitle, 6);
 

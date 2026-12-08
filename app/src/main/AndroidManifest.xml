@@ -14,7 +14,7 @@
         <activity
             android:name=".HomeActivity"
             android:exported="true"
-            android:screenOrientation="landscape"
+            android:screenOrientation="user"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -32,7 +32,7 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-        <activity android:name=".LibraryActivity" android:exported="false" android:screenOrientation="landscape" />
-        <activity android:name=".WatchActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".LibraryActivity" android:exported="false" android:screenOrientation="user" />
+        <activity android:name=".WatchActivity" android:exported="false" android:screenOrientation="user" />
     </application>
 </manifest>

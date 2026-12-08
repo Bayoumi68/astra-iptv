@@ -1,7 +1,11 @@
 package com.egtv.one;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
@@ -31,6 +35,26 @@ final class Views {
 
     static int dp(Context context, float value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    static boolean handheld(Context context) {
+        Configuration config = context.getResources().getConfiguration();
+        int mode = config.uiMode & Configuration.UI_MODE_TYPE_MASK;
+        if (mode == Configuration.UI_MODE_TYPE_TELEVISION
+                || config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH) return false;
+        PackageManager features = context.getPackageManager();
+        return features.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                && !features.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+    }
+
+    static boolean portrait(Context context) {
+        return context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+    }
+
+    static void keepTvLandscape(Activity activity) {
+        if (!handheld(activity) && activity.getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        }
     }
 
     static GradientDrawable rounded(Context c, int color, int radius, int stroke) {
@@ -89,7 +113,7 @@ final class Views {
         button.setGravity(Gravity.CENTER);
         button.setFocusable(true);
         button.setClickable(true);
-        button.setMinHeight(dp(c, 43));
+        button.setMinHeight(dp(c, handheld(c) ? 48 : 43));
         button.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
         button.setBackground(focus(c, primary ? 0xff322839 : TILE, GOLD, 8));
         return button;

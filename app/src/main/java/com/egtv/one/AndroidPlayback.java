@@ -3,6 +3,7 @@ package com.egtv.one;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -18,11 +19,13 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
         void onPlaying(AndroidPlayback active);
         void onFinished(AndroidPlayback active);
         void onUnavailable(AndroidPlayback active);
+        void onVideoUnavailable(AndroidPlayback active);
         void onBuffering(AndroidPlayback active, boolean buffering);
     }
 
-    private final FrameLayout host;
-    private final SurfaceView surface;
+    private FrameLayout host;
+    private SurfaceView surface;
+    private SurfaceView previousSurface;
     private final boolean live;
     private final String url;
     private final long resumeAt;
@@ -33,6 +36,7 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
     private boolean released;
     private boolean prepared;
     private boolean playRequested;
+    private boolean awaitingVideoFrame;
     private boolean seekable = true;
     private boolean fill;
     private int videoWidth, videoHeight;
@@ -45,24 +49,39 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
         this.resumeAt = resumeAt;
         this.fill = fill;
         this.listener = listener;
-        surface = new SurfaceView(host.getContext());
     }
 
     void open() {
+        surface = new SurfaceView(host.getContext());
         SurfaceHolder holder = surface.getHolder();
         holder.addCallback(this);
         host.addOnLayoutChangeListener(layout);
         host.addView(surface, 0, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
         Surface target = holder.getSurface();
-        if (target != null && target.isValid() && player == null) surfaceCreated(holder);
+        if (target != null && target.isValid()) surfaceCreated(holder);
+    }
+
+    boolean hasPlayer() {
+        return player != null;
+    }
+
+    void moveTo(FrameLayout newHost) {
+        // Keep the current display connected until Android creates the target surface.
+        previousSurface = surface;
+        previousSurface.getHolder().removeCallback(this);
+        host.removeOnLayoutChangeListener(layout);
+        host = newHost;
+        open();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (released) return;
+        if (released || surface == null || holder != surface.getHolder()) return;
         try {
             if (player != null) {
                 player.setDisplay(holder);
+                removePreviousSurface();
+                resizeSurface();
                 return;
             }
             MediaPlayer active = new MediaPlayer();
@@ -96,6 +115,7 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        if (surface == null || holder != surface.getHolder()) return;
         MediaPlayer current = player;
         if (current != null) safely(() -> current.setDisplay(null));
     }
@@ -108,9 +128,11 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
             videoHeight = active.getVideoHeight();
             setFill(fill);
             if (resumeAt > 0L && canSeek()) seek(resumeAt);
+            // Android may omit a live TV video track when its transport parser cannot read the codec.
+            awaitingVideoFrame = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (live || reportsVideo(active));
             active.start();
             playRequested = true;
-            listener.onPlaying(this);
+            if (!awaitingVideoFrame) listener.onPlaying(this);
         } catch (RuntimeException | LinkageError ignored) {
             listener.onUnavailable(this);
         }
@@ -118,6 +140,17 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
 
     private boolean onInfo(MediaPlayer active, int what, int extra) {
         if (active != player) return true;
+        if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+            if (awaitingVideoFrame) {
+                awaitingVideoFrame = false;
+                listener.onPlaying(this);
+            }
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && what == MediaPlayer.MEDIA_INFO_VIDEO_NOT_PLAYING) {
+            listener.onVideoUnavailable(this);
+            return true;
+        }
         if (what == MediaPlayer.MEDIA_INFO_NOT_SEEKABLE) {
             seekable = false;
             return true;
@@ -127,6 +160,25 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
             return true;
         }
         return false;
+    }
+
+    private boolean reportsVideo(MediaPlayer active) {
+        if (videoWidth > 0 && videoHeight > 0) return true;
+        try {
+            MediaPlayer.TrackInfo[] tracks = active.getTrackInfo();
+            if (tracks != null) {
+                for (MediaPlayer.TrackInfo track : tracks) {
+                    if (track != null && track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO) return true;
+                }
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Some devices do not provide track information for every stream.
+        }
+        return false;
+    }
+
+    boolean awaitingVideoFrame() {
+        return awaitingVideoFrame;
     }
 
     long position() {
@@ -196,7 +248,7 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
     }
 
     private void resizeSurface() {
-        if (released) return;
+        if (released || surface == null) return;
         int width = host.getWidth(), height = host.getHeight();
         if (width <= 0 || height <= 0) return;
         int targetWidth = LayoutParams.MATCH_PARENT;
@@ -215,12 +267,28 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
         released = true;
         prepared = false;
         playRequested = false;
+        awaitingVideoFrame = false;
         MediaPlayer old = player;
         player = null;
+        if (old != null) safely(old::release);
+        detachSurface();
+        removePreviousSurface();
+    }
+
+    private void detachSurface() {
+        if (surface == null) return;
         surface.getHolder().removeCallback(this);
         host.removeOnLayoutChangeListener(layout);
-        if (old != null) safely(old::release);
         host.removeView(surface);
+        surface = null;
+    }
+
+    private void removePreviousSurface() {
+        SurfaceView previous = previousSurface;
+        previousSurface = null;
+        if (previous != null && previous.getParent() instanceof FrameLayout) {
+            ((FrameLayout) previous.getParent()).removeView(previous);
+        }
     }
 
     private static void safely(Runnable operation) {
