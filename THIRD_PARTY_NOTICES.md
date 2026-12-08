@@ -2,7 +2,7 @@
 
 ## LibVLC for Android 3.6.3
 
-Astra 1.10 includes the unmodified VideoLAN library published as `org.videolan.android:libvlc-all:3.6.3` under the [GNU Lesser General Public License version 2.1](licenses/LGPL-2.1.txt). Copyright © the VLC authors and VideoLAN.
+Astra 1.18 includes the unmodified VideoLAN library published as `org.videolan.android:libvlc-all:3.6.3` under the [GNU Lesser General Public License version 2.1](licenses/LGPL-2.1.txt). Copyright © the VLC authors and VideoLAN.
 
 - [Published library and source JAR](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.6.3/)
 - [VideoLAN release build scripts](https://github.com/videolan/vlc-android/tree/libvlc-3.6.3/buildsystem)
@@ -13,7 +13,7 @@ To build Astra with a modified LibVLC, build the Android AAR with the upstream s
 
 ## Conscrypt for Android 2.5.3
 
-Astra 1.10 includes `org.conscrypt:conscrypt-android:2.5.3` under the [Apache License 2.0](licenses/Apache-2.0.txt). See the [Conscrypt notice](licenses/Conscrypt-NOTICE.txt) and the [source at tag 2.5.3](https://github.com/google/conscrypt/tree/2.5.3).
+Astra 1.18 includes `org.conscrypt:conscrypt-android:2.5.3` under the [Apache License 2.0](licenses/Apache-2.0.txt). See the [Conscrypt notice](licenses/Conscrypt-NOTICE.txt) and the [source at tag 2.5.3](https://github.com/google/conscrypt/tree/2.5.3).
 
 ## Gradle Wrapper 9.1.0
 

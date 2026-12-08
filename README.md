@@ -1,26 +1,30 @@
-# Astra · IPTV player for older Android TVs
+# Astra · IPTV player for older Android TVs and phones
 
-[Download Astra 1.10 APK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk) · [Releases](https://github.com/Bayoumi68/astra-iptv/releases) · [العربية](#العربية)
+[Download Astra 1.18 APK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.18/Astra-1.18.apk) · [Astra 1.18 release notes](https://github.com/Bayoumi68/astra-iptv/releases/tag/v1.18) · [All releases](https://github.com/Bayoumi68/astra-iptv/releases) · [العربية](#العربية)
 
-Astra is a remote-first IPTV player for older Android TVs and TV boxes. The **Astra 1.10** APK supports **Android 4.4 KitKat (API 19)** and newer, with **32-bit ARM (`armeabi-v7a`)** and **64-bit ARM (`arm64-v8a`)** in one file. Connect using your own Xtream-compatible provider account.
-
-![Astra 1.9 home screen showing Live TV, Movies, Series and the Continue Watching row](docs/screenshots/home.png)
+Astra is a remote-first IPTV player for older Android TVs and TV boxes, with touch controls on phones and tablets. **Astra 1.18** supports **Android 4.4 KitKat (API 19)** and newer. One APK includes **32-bit ARM (`armeabi-v7a`)**, **64-bit ARM (`arm64-v8a`)**, and **x86-64 (`x86_64`)** for compatible emulators. Connect using your own Xtream-compatible provider account.
 
 ## Features
 
-- Live TV, movies and series, with categories beside the title list and a details or preview panel on the right.
-- Navigation with a D-pad remote. For live channels, press **OK** to preview and **OK** again for full screen.
-- **Continue Watching** on the home screen and in title details. The player resumes seekable movies and episodes from their saved position.
-- Browse shows by season, resume the last in-progress episode from the series details, and save the whole series to Favorites.
-- Search across Live TV, Movies and Series. Open **Find** to search within a section.
-- Android playback with an automatic LibVLC fallback, plus playback controls, a seek bar and Fit / Fill picture modes.
+- **Live TV** brings categories, the programme guide, and the channel preview together. Press **OK** to preview and **OK** again to continue the same playback session in full screen.
+- **Movies and series** support browsing by season and episode, saving an entire series to **Favorites**, and resuming the latest in-progress episode from the series page.
+- **Continue Watching** shows saved progress on the home screen and in title details. Seekable movies and episodes resume from their saved position.
+- **Search** covers Live TV, Movies and Series. Open **Find** to filter within a section. Phones can use their system keyboard, and the TV keyboard includes **Backspace**.
+- **Remote and touch controls** support D-pad navigation and mobile portrait and landscape layouts. Tap the video to show or hide the controls.
+- **Playback** uses Android's player with automatic LibVLC fallback. Full-screen controls include channel navigation, a title queue, a seek bar for seekable videos, and Fit / Fill picture modes.
 
-[View series details in Astra 1.9](docs/screenshots/series-progress.png). The screenshots use demo titles captured from the app in Android simulation.
+## TV interface examples
+
+These Astra 1.9 screenshots show the TV layout with demo titles.
+
+![Astra TV home screen showing Live TV, Movies, Series and Continue Watching](docs/screenshots/home.png)
+
+[View the series details screenshot](docs/screenshots/series-progress.png).
 
 ## Install and connect
 
-1. Download [Astra-1.10.apk](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk).
-2. Copy the APK to a USB drive, then open it in the TV's file manager. Allow the installation if Android prompts you.
+1. Download [Astra-1.18.apk](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.18/Astra-1.18.apk).
+2. On a TV or TV box, copy the APK to a USB drive and open it in the file manager. On a phone or tablet, open the downloaded APK. Allow the installation if Android prompts you.
 3. Open **Astra**. In **Account**, enter your server URL, username and password, or choose **Choose account .txt from USB**. You can also open or share the text file with Astra from your TV's file manager.
 4. Press **Connect** after the three fields are filled.
 
@@ -52,10 +56,14 @@ The playback and TLS dependencies are documented in [Third-party notices](THIRD_
 
 ## العربية
 
-**Astra** مشغّل IPTV للتلفزيونات وأجهزة TV Box القديمة وبيشتغل بالريموت. نسخة **1.10** بتدعم **Android 4.4 KitKat** وأحدث، وفيها **ARM ‏32-bit** و**ARM ‏64-bit** في ملف APK واحد.
+**Astra** مشغّل IPTV للتلفزيونات وأجهزة TV Box القديمة، ويدعم الريموت واللمس على الموبايل والتابلت. نسخة **1.18** بتدعم **Android 4.4 KitKat** وأحدث، وفيها **ARM ‏32-bit** و**ARM ‏64-bit** و**x86-64** في ملف APK واحد.
 
-1. [نزّل الـAPK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.10/Astra-1.10.apk)، وانقله على فلاشة وافتحه من مدير الملفات على التلفزيون.
+1. [نزّل Astra 1.18 APK](https://github.com/Bayoumi68/astra-iptv/releases/download/v1.18/Astra-1.18.apk). افتحه مباشرةً على الموبايل، أو انقله على فلاشة وافتحه من مدير الملفات على التلفزيون.
 2. افتح **Astra**. من **Account** اكتب بيانات حسابك عند مزوّد الخدمة، أو اختار ملف **TXT** من الفلاشة. اكتب `server` و`username` و`password` كل واحد في سطر بالشكل الموضّح فوق، من غير فواصل.
 3. اضغط **Connect**. هتلاقي القنوات والأفلام والمسلسلات، والبحث والمفضّلة وصف **Continue Watching** عشان تكمّل من مكان ما وقفت.
+
+على التلفزيون، اضغط **OK** للمعاينة واضغطه تاني عشان تكبّر نفس البث. على الموبايل، المس الفيديو عشان تظهر أو تخفي أزرار التشغيل.
+
+تقدر تبحث في القنوات والأفلام والمسلسلات كلها، أو تستخدم **Find** جوّه قسم واحد. المسلسلات متقسّمة لمواسم وحلقات، والمفضّلة بتحفظ المسلسل نفسه. تقدّم المشاهدة بيظهر على الشاشة الرئيسية وفي تفاصيل العنوان.
 
 Created by [Bayoumi](https://github.com/Bayoumi68).
