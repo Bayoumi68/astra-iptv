@@ -11,8 +11,8 @@ android {
         applicationId 'com.egtv.one'
         minSdk 19
         targetSdk 34
-        versionCode 19
-        versionName '1.18'
+        versionCode 22
+        versionName '1.21'
         resValue 'string', 'astras_version_name', versionName
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64' }
     }

@@ -1292,6 +1292,10 @@ public class LibraryActivity extends Activity {
                 preview = new Playback(videoSurface, true, new Playback.Listener() {
                     @Override public void onPlaying() { previewState.setVisibility(View.GONE); }
                     @Override public void onFinished() { previewUnavailable(); }
+                    @Override public void onWaitingForConnection(long position, long duration) {
+                        previewState.setText("Waiting for connection…");
+                        previewState.setVisibility(View.VISIBLE);
+                    }
                     @Override public void onUnavailable() { previewUnavailable(); }
                 });
             }

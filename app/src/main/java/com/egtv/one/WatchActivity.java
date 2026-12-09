@@ -38,6 +38,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private static final String ITEM = "item";
     private static final String QUEUE = "queue";
     private static final String ACCOUNT_KEY = "account_key";
+    private static final String RESUME_POSITION = "resume_position";
     private static final LruCache<String, QueueHandoff> HANDOFFS = new LruCache<String, QueueHandoff>(4) {
         @Override protected void entryRemoved(boolean evicted, String key, QueueHandoff oldValue,
                                               QueueHandoff newValue) {
@@ -51,6 +52,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private final Handler ui = new Handler();
     private final Runnable tick = new Runnable() {
         @Override public void run() {
+            if (started && controls.getVisibility() != View.VISIBLE) playback.captureProgress();
             refresh();
             if (SystemClock.elapsedRealtime() - lastSave > SAVE_INTERVAL) checkpoint();
             ui.postDelayed(this, 750L);
@@ -86,6 +88,8 @@ public class WatchActivity extends Activity implements Playback.Listener {
     private long shownSeekPosition = -1L;
     private long showSeekUntil;
     private long lastSave;
+    private long restoredPosition = -1L;
+    private int handledConfirmKey = KeyEvent.KEYCODE_UNKNOWN;
 
     static void open(Activity origin, MediaItem item, List<MediaItem> queue, int requestCode) {
         open(origin, SourceAccount.load(origin), item, queue, requestCode, null);
@@ -138,6 +142,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         store = new LibraryStore(this, account);
+        if (saved != null) restoredPosition = saved.getLong(RESUME_POSITION, -1L);
         QueueHandoff handoff = (QueueHandoff) getLastNonConfigurationInstance();
         if (handoff == null && queueToken != null) handoff = HANDOFFS.get(queueToken);
         if (handoff != null && handoff.accountKey.equals(account.key())) {
@@ -153,8 +158,8 @@ public class WatchActivity extends Activity implements Playback.Listener {
         playback = new Playback(videoHost, false, this);
         // Keep the tap target above either player surface and behind the playback controls.
         View videoTap = new View(this);
-        videoTap.setContentDescription("Show or hide playback controls");
-        videoTap.setOnClickListener(v -> toggleControlsFromVideo());
+        videoTap.setContentDescription("Pause playback");
+        videoTap.setOnClickListener(v -> pauseFromVideo());
         videoTap.setFocusable(false);
         stage.addView(videoTap, new FrameLayout.LayoutParams(-1, -1));
 
@@ -187,12 +192,13 @@ public class WatchActivity extends Activity implements Playback.Listener {
         LinearLayout secondary = portrait ? Views.row(this) : actions;
         rewind = addButton(actions, "−10s", () -> seekBy(-10000));
         pauseButton = addButton(actions, "Pause / Play", this::toggle);
+        pauseButton.setFocusableInTouchMode(true);
         forward = addButton(actions, "+30s", () -> seekBy(30000));
         restart = addButton(secondary, "Restart", this::restart);
         fitButton = addButton(secondary, "Fit", this::toggleFit);
         retry = addButton(secondary, "Retry", this::start);
         retry.setVisibility(View.GONE);
-        addButton(secondary, "Back", this::finish);
+        addButton(secondary, "Back", this::onBackPressed);
         Views.add(controls, actions, 8);
         if (portrait) Views.add(controls, secondary, 5);
         navigation = Views.row(this);
@@ -218,6 +224,10 @@ public class WatchActivity extends Activity implements Playback.Listener {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         if (item != null) state.putString(ITEM, item.toJson().toString());
+        if (playback != null && !finishedVideo) {
+            playback.captureProgress();
+            state.putLong(RESUME_POSITION, playback.resumePosition(item, store.position(item)));
+        }
         state.putBoolean("queue_open", queueOverlay != null && queueOverlay.getVisibility() == View.VISIBLE);
         state.putBoolean("fill", fill);
         super.onSaveInstanceState(state);
@@ -238,7 +248,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
     @Override protected void onPause() {
         cancelScrub();
         checkpoint();
-        if (isFinishing() && playback != null && item.kind == MediaItem.Kind.LIVE) playback.release();
+        if (isFinishing() && playback != null) playback.release();
         super.onPause();
     }
 
@@ -292,7 +302,9 @@ public class WatchActivity extends Activity implements Playback.Listener {
         if (continuedPreview) {
             if (playback.hasStarted()) onPlaying();
         } else {
-            playback.start(account, item, store.position(item));
+            long savedPosition = restoredPosition >= 0L ? restoredPosition : store.position(item);
+            restoredPosition = -1L;
+            playback.start(account, item, playback.resumePosition(item, savedPosition));
         }
         refresh();
     }
@@ -319,6 +331,15 @@ public class WatchActivity extends Activity implements Playback.Listener {
         if (queueOverlay.getVisibility() != View.VISIBLE) retry.requestFocus();
     }
 
+    @Override public void onWaitingForConnection(long position, long duration) {
+        cancelScrub();
+        store.record(item, position, duration);
+        status.setText("Waiting for connection…");
+        status.setVisibility(View.VISIBLE);
+        retry.setVisibility(View.GONE);
+        refresh();
+    }
+
     @Override public void onUnavailable() {
         started = false;
         cancelScrub();
@@ -331,12 +352,13 @@ public class WatchActivity extends Activity implements Playback.Listener {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (handlePlaybackConfirmKey(event)) return true;
         int code = event.getKeyCode();
         if (event.getAction() == KeyEvent.ACTION_DOWN && playback != null) {
             if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY
                     || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
                 if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                        || (code == KeyEvent.KEYCODE_MEDIA_PLAY) != playback.isPlaying()) toggle();
+                        || (code == KeyEvent.KEYCODE_MEDIA_PLAY) != playback.isPlayingOrReconnecting()) toggle();
                 return true;
             }
             if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || code == KeyEvent.KEYCODE_MEDIA_REWIND) {
@@ -364,6 +386,26 @@ public class WatchActivity extends Activity implements Playback.Listener {
             if (isDpad(code)) scheduleHide();
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private boolean handlePlaybackConfirmKey(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER
+                && code != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0) {
+            if (code != handledConfirmKey) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) handledConfirmKey = KeyEvent.KEYCODE_UNKNOWN;
+            return true;
+        }
+        handledConfirmKey = KeyEvent.KEYCODE_UNKNOWN;
+        if (playback == null || queueOverlay.getVisibility() == View.VISIBLE) return false;
+        if (controls.getVisibility() == View.VISIBLE && controls.hasFocus()
+                && !pauseButton.hasFocus() && !timeline.hasFocus()) return false;
+
+        handledConfirmKey = code;
+        if (controls.getVisibility() == View.VISIBLE && pauseButton.hasFocus()) pauseButton.performClick();
+        else pauseFromVideo();
+        return true;
     }
 
     private static boolean isDpad(int code) {
@@ -596,9 +638,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
 
     private void openQueue() {
         if (queue.size() < 2) return;
-        cancelScrub();
-        ui.removeCallbacks(hideControls);
-        controls.setVisibility(View.GONE);
+        closeControls();
         queueOverlay.setVisibility(View.VISIBLE);
         queueList.requestFocus();
         queueList.setSelection(queueIndex);
@@ -612,6 +652,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
 
     @Override public void onBackPressed() {
         if (queueOverlay != null && queueOverlay.getVisibility() == View.VISIBLE) closeQueue();
+        else if (controls != null && controls.getVisibility() == View.VISIBLE) closeControls();
         else {
             cancelScrub();
             super.onBackPressed();
@@ -675,7 +716,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
 
     private void refresh() {
         if (playback == null || controls.getVisibility() != View.VISIBLE) return;
-        if (started) pauseButton.setText(playback.isPlaying() ? "Pause" : "Play");
+        if (started) pauseButton.setText(playback.isPlayingOrReconnecting() ? "Pause" : "Play");
         boolean seekable = canScrub();
         if (timeline.isEnabled() != seekable) {
             if (!seekable) {
@@ -712,14 +753,16 @@ public class WatchActivity extends Activity implements Playback.Listener {
         scheduleHide();
     }
 
-    private void toggleControlsFromVideo() {
-        if (controls.getVisibility() == View.VISIBLE) {
-            cancelScrub();
-            ui.removeCallbacks(hideControls);
-            controls.setVisibility(View.GONE);
-        } else {
-            showControls();
-        }
+    private void pauseFromVideo() {
+        if (started) playback.pause();
+        showControls();
+        pauseButton.requestFocus();
+    }
+
+    private void closeControls() {
+        cancelScrub();
+        ui.removeCallbacks(hideControls);
+        controls.setVisibility(View.GONE);
     }
 
     private void scheduleHide() {
@@ -732,7 +775,7 @@ public class WatchActivity extends Activity implements Playback.Listener {
             scheduleHide();
             return;
         }
-        if (playback != null && playback.isPlaying() && !finishedVideo) controls.setVisibility(View.GONE);
+        if (playback != null && playback.isPlaying() && !finishedVideo) closeControls();
     }
 
     private TextView addButton(LinearLayout actions, String text, Runnable action) {

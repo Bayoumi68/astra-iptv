@@ -39,6 +39,7 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
     private boolean awaitingVideoFrame;
     private boolean seekable = true;
     private boolean fill;
+    private long pendingSeek = -1L;
     private int videoWidth, videoHeight;
 
     AndroidPlayback(FrameLayout host, String url, boolean live, long resumeAt, boolean fill,
@@ -89,6 +90,9 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
             active.setAudioStreamType(AudioManager.STREAM_MUSIC);
             active.setDisplay(holder);
             active.setOnPreparedListener(this::onPrepared);
+            active.setOnSeekCompleteListener(seeked -> {
+                if (seeked == player) pendingSeek = -1L;
+            });
             active.setOnCompletionListener(done -> {
                 if (done != player) return;
                 playRequested = false;
@@ -183,6 +187,7 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
 
     long position() {
         if (!prepared || player == null) return 0L;
+        if (pendingSeek >= 0L) return pendingSeek;
         try {
             return Math.max(0L, player.getCurrentPosition());
         } catch (IllegalStateException ignored) {
@@ -217,11 +222,18 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
         if (live || !seekable || length <= 0L) return;
         int target = (int) Math.max(0L, Math.min(time, length - 500L));
         MediaPlayer active = player;
-        safely(() -> active.seekTo(target));
+        safely(() -> {
+            active.seekTo(target);
+            pendingSeek = target;
+        });
     }
 
-    void toggle() {
-        if (!prepared || player == null) return;
+    boolean pause() {
+        return playRequested && toggle();
+    }
+
+    boolean toggle() {
+        if (!prepared || player == null) return false;
         try {
             if (playRequested) {
                 player.pause();
@@ -231,8 +243,10 @@ final class AndroidPlayback implements SurfaceHolder.Callback {
                 player.start();
                 playRequested = true;
             }
+            return true;
         } catch (IllegalStateException ignored) {
             listener.onUnavailable(this);
+            return false;
         }
     }
 
